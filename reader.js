@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION='2026.11.29-15';
+const APP_VERSION='2026.11.29-16';
 const $=id=>document.getElementById(id),audio=$('audio'),P=PhoneReader,L=I18n,t=L.t;
 const state={offline:'offlinePreparing',book:null,words:[],index:-2,url:null,request:0,paragraph:false,section:-1,pending:null,wake:null,wakeRequest:0,lastSave:0};
 function readLocal(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}}
@@ -37,6 +37,19 @@ function bookRow(book,label){
  const remove=node('button','×','delete-book');remove.setAttribute('aria-label',t('remove')+label);remove.onclick=async()=>{if(!confirm(label+'\n'+t('removeConfirm')))return;try{await dbWrite(book,null,true);try{localStorage.removeItem('sp.phone.position:'+book.id);}catch{}await renderLibrary();}catch(error){message(error);}};
  row.append(play,open,remove);return row;
 }
+function projectResumeBook(group){
+ const ordered=group.slice().sort((a,b)=>a.source_offset-b.source_offset||(P.sequenceInfo(a)?.index||0)-(P.sequenceInfo(b)?.index||0));
+ const done=b=>(bookmark(b)?.position||0)>=b.duration-.25;
+ if(ordered.every(done))return null;
+ const started=ordered.filter(b=>(bookmark(b)?.position||0)>0);
+ if(!started.length)return ordered[0];
+ started.sort((a,b)=>(bookmark(b)?.updatedAt||0)-(bookmark(a)?.updatedAt||0)||b.source_offset-a.source_offset);
+ const latest=started[0];if(!done(latest))return latest;
+ let next=P.sequenceInfo(latest)?P.nextSequenceBook(ordered,latest):ordered[ordered.indexOf(latest)+1];
+ while(next&&done(next))next=P.sequenceInfo(next)?P.nextSequenceBook(ordered,next):ordered[ordered.indexOf(next)+1];
+ return next||null;
+}
+function projectPlayControl(group){const target=projectResumeBook(group),complete=group.every(b=>(bookmark(b)?.position||0)>=b.duration-.25),button=node('button',complete?'✓':'▶','book-play project-play');button.type='button';button.disabled=!target;button.title=complete?(L.language==='de'?'Abgeschlossen':'Tamamlandı'):target?t('listen')+displayTitle(target):(L.language==='de'?'Nächster Abschnitt fehlt':'Sıradaki parça eksik');button.setAttribute('aria-label',button.title);button.onclick=event=>{event.preventDefault();event.stopPropagation();if(target)openBook(target.id,true).catch(message);};return button;}
 async function renderLibrary(){
  const books=await dbRead('books'),groups=new Map(),expanded=readLocal('sp.phone.expanded',{});$('books').replaceChildren();
  for(const book of books.sort((a,b)=>a.source_title.localeCompare(b.source_title,L.language)||a.source_offset-b.source_offset)){
@@ -48,11 +61,11 @@ async function renderLibrary(){
  keys.sort((a,b)=>(rank.has(a)?rank.get(a):1e6+keys.indexOf(a))-(rank.has(b)?rank.get(b):1e6+keys.indexOf(b)));
  for(const [number,key] of keys.entries()){const group=groups.get(key);
   const range=book=>book.source_duration?`${P.clock(book.source_offset)}–${P.clock(book.source_offset+book.source_duration)}`:P.clock(book.duration);
-   if(group.length===1){const book=group[0],section=node('section',undefined,'book-group');const row=bookRow(book,displayTitle(book));row.querySelector('strong').after(node('small',`${range(book)} · ${book.language.toUpperCase()}`,'book-meta'));row.prepend(orderHandle(section,key,number));row.append(renameControl(book));section.append(row);$('books').append(section);continue;}
+   if(group.length===1){const book=group[0],section=node('section',undefined,'book-group');const row=bookRow(book,displayTitle(book));row.querySelector('.book-play').replaceWith(projectPlayControl([book]));row.querySelector('strong').after(node('small',`${range(book)} · ${book.language.toUpperCase()}`,'book-meta'));row.prepend(orderHandle(section,key,number));row.append(renameControl(book));section.append(row);$('books').append(section);continue;}
   const tree=node('details',undefined,'book-tree'),summary=node('summary'),left=group.reduce((sum,book)=>sum+P.remaining(book.duration,bookmark(book)?.position||0,settings.rate),0);
   const started=group.some(book=>(bookmark(book)?.position||0)>0);tree.open=key in expanded?!!expanded[key]:started;
   const text=node('span',undefined,'tree-text');text.append(node('strong',displayTitle(group[0])),node('small',`${group.length} ${t('slices')} · ${group[0].language.toUpperCase()} · ${P.clock(left)}${t('left')}`));
-   summary.append(orderHandle(tree,key,number),node('span','›','tree-chevron'),text,renameControl(group[0]));tree.append(summary);
+   summary.append(orderHandle(tree,key,number),projectPlayControl(group),node('span','›','tree-chevron'),text,renameControl(group[0]));tree.append(summary);
   tree.addEventListener('toggle',()=>{const state=readLocal('sp.phone.expanded',{});state[key]=tree.open;writeLocal('sp.phone.expanded',state);});
   const list=node('div',undefined,'tree-items');for(const [index,book] of group.entries()){const seq=P.sequenceInfo(book);list.append(bookRow(book,`${t('slice')}${seq?seq.index:index+1}${seq?.total?'/'+seq.total:''} · ${range(book)}`));}
   tree.append(list);$('books').append(tree);
@@ -112,7 +125,7 @@ function startDrag(item,pointerId,startY){
 }
 function savePosition(force=false){
  if(!state.book||state.pending!==null||(!force&&Date.now()-state.lastSave<2000))return;
- state.lastSave=Date.now();if(!writeLocal('sp.phone.position:'+state.book.id,{revision:state.book.revision,position:Math.max(0,Math.min(state.book.duration,audio.currentTime||0))}))$('playerStatus').textContent=t('positionFailed');
+ state.lastSave=Date.now();if(!writeLocal('sp.phone.position:'+state.book.id,{revision:state.book.revision,position:Math.max(0,Math.min(state.book.duration,audio.currentTime||0)),updatedAt:Date.now()}))$('playerStatus').textContent=t('positionFailed');
 }
 async function openBook(id,autoplay=false,continuation=false){
  if(!continuation)setSleep(null);setFocus(false);const request=++state.request;savePosition(true);audio.pause();
