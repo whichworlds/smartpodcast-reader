@@ -54,3 +54,5 @@ body.reordering{overflow-anchor:none;-webkit-user-select:none;user-select:none}
 .picker-list{display:grid;gap:6px;max-height:60dvh;overflow:auto}
 .picker-list .sleep-option{text-align:left;padding:10px 14px;line-height:1.4}
 .picker-button:focus-visible,.sleep-option:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+.rename-project{border:0;background:transparent;color:var(--muted);font:inherit;font-size:20px;min-width:30px;min-height:36px;opacity:.65;padding:3px}.book-card>.rename-project{grid-column:auto}.book-card:has(>.rename-project){grid-template-columns:32px minmax(0,1fr) 30px 30px}.rename-project:focus-visible{opacity:1;outline:2px solid currentColor}

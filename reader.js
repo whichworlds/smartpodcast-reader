@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION='2026.11.28-13';
+const APP_VERSION='2026.11.29-14';
 const $=id=>document.getElementById(id),audio=$('audio'),P=PhoneReader,L=I18n,t=L.t;
 const state={offline:'offlinePreparing',book:null,words:[],index:-2,url:null,request:0,paragraph:false,section:-1,pending:null,wake:null,wakeRequest:0,lastSave:0};
 function readLocal(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}}
@@ -15,11 +15,14 @@ const dbReady=new Promise((resolve,reject)=>{
  request.onsuccess=()=>{database=request.result;resolve(database);};request.onerror=()=>reject(request.error);request.onblocked=()=>reject(Error('Başka bir okuyucu sekmesini kapatıp yeniden dene.'));
 });
 async function dbRead(store,id){const db=await dbReady;return new Promise((resolve,reject)=>{const object=db.transaction(store).objectStore(store),request=id===undefined?object.getAll():object.get(id);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);});}
-async function dbWrite(book,blob,remove=false){const db=await dbReady;return new Promise((resolve,reject)=>{const tx=db.transaction(['books','audio'],'readwrite');if(remove){for(const name of ['books','audio'])tx.objectStore(name).delete(book.id);}else{tx.objectStore('books').put(book);tx.objectStore('audio').put({id:book.id,blob});}tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Kayıt tamamlanamadı.'));tx.onerror=()=>{};});}
+async function dbWrite(book,blob,remove=false){if(!remove){const all=await dbRead('books'),key=projectKey(book);if(!all.some(b=>projectKey(b)===key)){const prior=readLocal('sp.phone.order',[]),current=all.slice().sort((a,b)=>a.source_title.localeCompare(b.source_title,L.language)||a.source_offset-b.source_offset).map(projectKey);writeLocal('sp.phone.order',[key,...new Set([...prior,...current].filter(k=>k!==key))]);}}const db=await dbReady;return new Promise((resolve,reject)=>{const tx=db.transaction(['books','audio'],'readwrite');if(remove){for(const name of ['books','audio'])tx.objectStore(name).delete(book.id);}else{tx.objectStore('books').put(book);tx.objectStore('audio').put({id:book.id,blob});}tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Kayıt tamamlanamadı.'));tx.onerror=()=>{};});}
 function bookmark(book){const point=readLocal('sp.phone.position:'+book.id,null);return point?.revision===book.revision?point:null;}
 function message(error){$('importStatus').textContent=error?.name==='QuotaExceededError'?t('quota'):L.translateError(error?.message||String(error));}
 function node(tag,text,className){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(className)n.className=className;return n;}
 // One entry per project; projects with several slices fold into an expandable tree.
+function projectKey(book){return book.source_id+'|'+book.language;}
+function displayTitle(book){return readLocal('sp.phone.names',{})[projectKey(book)]||book.source_title;}
+function renameControl(book){const button=node('button','⋯','rename-project');button.type='button';button.title=L.language==='de'?'Projekt umbenennen':'Projenin adını değiştir';button.setAttribute('aria-label',button.title);button.onclick=async event=>{event.preventDefault();event.stopPropagation();const value=prompt(button.title,displayTitle(book));if(value===null||!value.trim())return;const names=readLocal('sp.phone.names',{});names[projectKey(book)]=value.trim().slice(0,200);if(!writeLocal('sp.phone.names',names))return;await renderLibrary();if(state.book&&projectKey(state.book)===projectKey(book)){$('bookTitle').textContent=displayTitle(state.book);document.title=displayTitle(state.book)+t('appSuffix');if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:displayTitle(state.book),artist:'Smart Podcast'});}};return button;}
 function bookRow(book,label){
  const row=node('div',undefined,'book-card'),open=node('button',undefined,'book-open'),position=bookmark(book)?.position||0;
  open.append(node('strong',label),node('span',`${position>0?t('resume')+P.clock(position)+' · ':''}${P.clock(P.remaining(book.duration,position,settings.rate))}${t('left')} · ${settings.rate}×`));
@@ -39,11 +42,11 @@ async function renderLibrary(){
  keys.sort((a,b)=>(rank.has(a)?rank.get(a):1e6+keys.indexOf(a))-(rank.has(b)?rank.get(b):1e6+keys.indexOf(b)));
  for(const [number,key] of keys.entries()){const group=groups.get(key);
   const range=book=>book.source_duration?`${P.clock(book.source_offset)}–${P.clock(book.source_offset+book.source_duration)}`:P.clock(book.duration);
-   if(group.length===1){const book=group[0],section=node('section',undefined,'book-group');const row=bookRow(book,book.source_title);row.querySelector('strong').after(node('small',`${range(book)} · ${book.language.toUpperCase()}`,'book-meta'));row.prepend(orderHandle(section,key,number));section.append(row);$('books').append(section);continue;}
+   if(group.length===1){const book=group[0],section=node('section',undefined,'book-group');const row=bookRow(book,displayTitle(book));row.querySelector('strong').after(node('small',`${range(book)} · ${book.language.toUpperCase()}`,'book-meta'));row.prepend(orderHandle(section,key,number));row.append(renameControl(book));section.append(row);$('books').append(section);continue;}
   const tree=node('details',undefined,'book-tree'),summary=node('summary'),left=group.reduce((sum,book)=>sum+P.remaining(book.duration,bookmark(book)?.position||0,settings.rate),0);
   const started=group.some(book=>(bookmark(book)?.position||0)>0);tree.open=key in expanded?!!expanded[key]:started;
-  const text=node('span',undefined,'tree-text');text.append(node('strong',group[0].source_title),node('small',`${group.length} ${t('slices')} · ${group[0].language.toUpperCase()} · ${P.clock(left)}${t('left')}`));
-   summary.append(orderHandle(tree,key,number),node('span','›','tree-chevron'),text);tree.append(summary);
+  const text=node('span',undefined,'tree-text');text.append(node('strong',displayTitle(group[0])),node('small',`${group.length} ${t('slices')} · ${group[0].language.toUpperCase()} · ${P.clock(left)}${t('left')}`));
+   summary.append(orderHandle(tree,key,number),node('span','›','tree-chevron'),text,renameControl(group[0]));tree.append(summary);
   tree.addEventListener('toggle',()=>{const state=readLocal('sp.phone.expanded',{});state[key]=tree.open;writeLocal('sp.phone.expanded',state);});
   const list=node('div',undefined,'tree-items');for(const [index,book] of group.entries()){const seq=P.sequenceInfo(book);list.append(bookRow(book,`${t('slice')}${seq?seq.index:index+1}${seq?.total?'/'+seq.total:''} · ${range(book)}`));}
   tree.append(list);$('books').append(tree);
@@ -113,10 +116,10 @@ async function openBook(id,autoplay=false,continuation=false){
  state.book=book;state.words=P.indexWords(book);state.index=-2;state.section=-1;state.paragraph=false;state.pending=continuation?0:Math.min(book.duration,bookmark(book)?.position||0);
  state.url=URL.createObjectURL(track.blob);audio.src=state.url;audio.playbackRate=settings.rate;audio.preservesPitch=true;audio.load();
  $('library').hidden=true;$('reader').hidden=false;$('wordStage').hidden=false;$('paragraphPanel').hidden=true;$('paragraphToggle').textContent=t('showParagraph');$('playerStatus').textContent='';
- $('bookTitle').textContent=book.source_title;$('sliceTitle').textContent=book.source_duration?P.clock(book.source_offset)+'–'+P.clock(book.source_offset+book.source_duration)+' · '+book.language.toUpperCase():book.title;
+ $('bookTitle').textContent=displayTitle(book);$('sliceTitle').textContent=book.source_duration?P.clock(book.source_offset)+'–'+P.clock(book.source_offset+book.source_duration)+' · '+book.language.toUpperCase():book.title;
  $('word').lang=book.language;$('paragraph').lang=book.language;$('seek').max=book.duration;
  $('sectionPicker').replaceChildren(...book.sections.map((s,i)=>new Option(s.label,i)));
- document.title=book.source_title+t('appSuffix');if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:book.title,artist:'Smart Podcast'});
+ document.title=displayTitle(book)+t('appSuffix');if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:displayTitle(book),artist:'Smart Podcast'});
  update();syncWake();
  if(autoplay)audio.play().catch(()=>{$('playerStatus').textContent=t('playFailed');});
 }
@@ -285,7 +288,7 @@ document.addEventListener('visibilitychange',()=>{savePosition(true);syncWake();
 if('mediaSession' in navigator)for(const [action,handler] of Object.entries({play:()=>audio.play().catch(()=>{}),pause:()=>audio.pause(),seekbackward:()=>seek(audio.currentTime-10),seekforward:()=>seek(audio.currentTime+10),seekto:d=>seek(d.seekTime)})){try{navigator.mediaSession.setActionHandler(action,handler);}catch{}}
 let installPrompt;window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();installPrompt=event;$('install').hidden=false;});$('install').onclick=async()=>{if(installPrompt){await installPrompt.prompt();installPrompt=null;$('install').hidden=true;}else $('helpDialog').showModal();};$('help').onclick=()=>$('helpDialog').showModal();window.addEventListener('appinstalled',()=>{$('install').hidden=true;});
 function setOffline(key){state.offline=key;$('offlineStatus').textContent=t(key);}
-function applyLanguage(){L.applyStatic();applyStep();if(typeof renderSleep==='function')renderSleep();$('languageSelect').value=L.language;$('offlineStatus').textContent=t(state.offline);document.title=state.book?state.book.source_title+t('appSuffix'):t('title');$('paragraphToggle').textContent=t(state.paragraph?'singleWord':'showParagraph');if(state.book){state.index=-2;update();}else $('word').textContent=t('ready');}
+function applyLanguage(){L.applyStatic();applyStep();if(typeof renderSleep==='function')renderSleep();$('languageSelect').value=L.language;$('offlineStatus').textContent=t(state.offline);document.title=state.book?displayTitle(state.book)+t('appSuffix'):t('title');$('paragraphToggle').textContent=t(state.paragraph?'singleWord':'showParagraph');if(state.book){state.index=-2;update();}else $('word').textContent=t('ready');}
 function changeLanguage(value){L.setLanguage(value);applyLanguage();renderLibrary().catch(message);}
 $('language').onclick=()=>changeLanguage(L.language==='de'?'tr':'de');$('languageSelect').onchange=()=>changeLanguage($('languageSelect').value);
 async function offlineSetup(){if(!('serviceWorker' in navigator)||!window.isSecureContext){setOffline('offlineHttps');return;}try{await navigator.serviceWorker.register('sw.js');await navigator.serviceWorker.ready;setOffline('offlineReady');}catch{setOffline('offlineFailed');}}
