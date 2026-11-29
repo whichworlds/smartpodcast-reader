@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION='2026.11.29-14';
+const APP_VERSION='2026.11.29-15';
 const $=id=>document.getElementById(id),audio=$('audio'),P=PhoneReader,L=I18n,t=L.t;
 const state={offline:'offlinePreparing',book:null,words:[],index:-2,url:null,request:0,paragraph:false,section:-1,pending:null,wake:null,wakeRequest:0,lastSave:0};
 function readLocal(key,fallback){try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}}
@@ -22,7 +22,13 @@ function node(tag,text,className){const n=document.createElement(tag);if(text!==
 // One entry per project; projects with several slices fold into an expandable tree.
 function projectKey(book){return book.source_id+'|'+book.language;}
 function displayTitle(book){return readLocal('sp.phone.names',{})[projectKey(book)]||book.source_title;}
-function renameControl(book){const button=node('button','⋯','rename-project');button.type='button';button.title=L.language==='de'?'Projekt umbenennen':'Projenin adını değiştir';button.setAttribute('aria-label',button.title);button.onclick=async event=>{event.preventDefault();event.stopPropagation();const value=prompt(button.title,displayTitle(book));if(value===null||!value.trim())return;const names=readLocal('sp.phone.names',{});names[projectKey(book)]=value.trim().slice(0,200);if(!writeLocal('sp.phone.names',names))return;await renderLibrary();if(state.book&&projectKey(state.book)===projectKey(book)){$('bookTitle').textContent=displayTitle(state.book);document.title=displayTitle(state.book)+t('appSuffix');if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:displayTitle(state.book),artist:'Smart Podcast'});}};return button;}
+let renameBook=null;
+function openRename(book){renameBook=book;const de=L.language==='de';$('renameTitle').textContent=de?'Projekt umbenennen':'Projenin adını değiştir';$('renameLabel').textContent=de?'Projektname':'Proje adı';$('renameNote').textContent=de?'Der Name gilt für alle Teile dieses Projekts.':'Bu ad projenin bütün parçalarında kullanılır.';$('renameCancel').textContent=de?'Abbrechen':'Vazgeç';$('renameSave').textContent=de?'Speichern':'Kaydet';$('renameName').value=displayTitle(book);$('renameSave').disabled=false;$('renameDialog').showModal();$('renameName').focus();$('renameName').select();}
+function renameControl(book){const button=node('button','⋯','rename-project');button.type='button';button.title=L.language==='de'?'Projekt umbenennen':'Projenin adını değiştir';button.setAttribute('aria-label',button.title);button.onclick=event=>{event.preventDefault();event.stopPropagation();openRename(book);};return button;}
+$('renameCancel').onclick=()=>$('renameDialog').close();
+$('renameName').oninput=()=>{$('renameSave').disabled=!$('renameName').value.trim();};
+$('renameForm').onsubmit=async event=>{event.preventDefault();const book=renameBook,value=$('renameName').value.trim();if(!book||!value)return;const names=readLocal('sp.phone.names',{});names[projectKey(book)]=value.slice(0,200);if(!writeLocal('sp.phone.names',names)){message(Error(L.language==='de'?'Name konnte nicht gespeichert werden.':'Ad kaydedilemedi.'));return;}$('renameDialog').close();await renderLibrary();if(state.book&&projectKey(state.book)===projectKey(book)){$('bookTitle').textContent=displayTitle(state.book);document.title=displayTitle(state.book)+t('appSuffix');if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:displayTitle(state.book),artist:'Smart Podcast'});}};
+
 function bookRow(book,label){
  const row=node('div',undefined,'book-card'),open=node('button',undefined,'book-open'),position=bookmark(book)?.position||0;
  open.append(node('strong',label),node('span',`${position>0?t('resume')+P.clock(position)+' · ':''}${P.clock(P.remaining(book.duration,position,settings.rate))}${t('left')} · ${settings.rate}×`));

@@ -56,3 +56,5 @@ body.reordering{overflow-anchor:none;-webkit-user-select:none;user-select:none}
 .picker-button:focus-visible,.sleep-option:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 
 .rename-project{border:0;background:transparent;color:var(--muted);font:inherit;font-size:20px;min-width:30px;min-height:36px;opacity:.65;padding:3px}.book-card>.rename-project{grid-column:auto}.book-card:has(>.rename-project){grid-template-columns:32px minmax(0,1fr) 30px 30px}.rename-project:focus-visible{opacity:1;outline:2px solid currentColor}
+
+#renameName{width:100%;min-width:0;box-sizing:border-box;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;font-size:16px}#renameName:focus{outline:2px solid var(--accent);outline-offset:2px}.rename-actions{display:flex;gap:10px}.rename-actions .button{flex:1;width:auto}.rename-actions>.button:not(.accent){background:var(--panel);border:1px solid var(--line);color:var(--ink)}
