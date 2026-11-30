@@ -17,6 +17,7 @@
   storageNote:['Kitaplar ve dinleme noktaları yalnız bu cihazda saklanır. Tarayıcı verilerini temizlemek kitaplığı kaldırır; paketlerini sakla.','Bücher und Hörpositionen bleiben nur auf diesem Gerät. Wenn du die Browserdaten löschst, ist die Bibliothek weg – bewahre deine Pakete auf.'],
   help:['Nasıl kullanırım?','Wie funktioniert es?'],
   back:['Kitaplığa dön','Zurück zur Bibliothek'],
+  openPlayer:['Dinleme ekranını aç','Player öffnen'],
   settings:['Okuma ayarları','Leseeinstellungen'],
   prevSentence:['Önceki cümle','Vorheriger Satz'],nextSentence:['Sonraki cümle','Nächster Satz'],
   section:['Bölüm','Abschnitt'],seekAria:['Dinleme konumu','Hörposition'],
