@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION='2026.11.30-17';
+const APP_VERSION='2026.12.01-18';
 const $=id=>document.getElementById(id),audio=$('audio'),P=PhoneReader,L=I18n,t=L.t;
 const state={offline:'offlinePreparing',book:null,words:[],index:-2,url:null,request:0,paragraph:false,section:-1,pending:null,wake:null,wakeRequest:0,lastSave:0};
 // A reload starts in the library; history may still point to the former reader.
@@ -31,11 +31,11 @@ $('renameCancel').onclick=()=>$('renameDialog').close();
 $('renameName').oninput=()=>{$('renameSave').disabled=!$('renameName').value.trim();};
 $('renameForm').onsubmit=async event=>{event.preventDefault();const book=renameBook,value=$('renameName').value.trim();if(!book||!value)return;const names=readLocal('sp.phone.names',{});names[projectKey(book)]=value.slice(0,200);if(!writeLocal('sp.phone.names',names)){message(Error(L.language==='de'?'Name konnte nicht gespeichert werden.':'Ad kaydedilemedi.'));return;}$('renameDialog').close();await renderLibrary();if(state.book&&projectKey(state.book)===projectKey(book)){$('bookTitle').textContent=displayTitle(state.book);document.title=displayTitle(state.book)+t('appSuffix');if('mediaSession' in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:displayTitle(state.book),artist:'Smart Podcast'});}};
 
-function bookRow(book,label){
+function bookRow(book,label,project=false){
  const row=node('div',undefined,'book-card'),open=node('button',undefined,'book-open'),position=bookmark(book)?.position||0;
  open.append(node('strong',label),node('span',`${position>0?t('resume')+P.clock(position)+' · ':''}${P.clock(P.remaining(book.duration,position,settings.rate))}${t('left')} · ${settings.rate}×`));
  const progress=node('div',undefined,'mini-progress'),bar=node('span');bar.style.width=Math.min(100,100*position/book.duration)+'%';progress.append(bar);open.append(progress);open.onclick=()=>openBook(book.id).catch(message);
- const play=node('button','▶','book-play');play.setAttribute('aria-label',t('listen')+label);play.onclick=()=>openBook(book.id,true).catch(message);
+ const play=libraryPlayControl([book],label,project);
  const remove=node('button','×','delete-book');remove.setAttribute('aria-label',t('remove')+label);remove.onclick=async()=>{if(!confirm(label+'\n'+t('removeConfirm')))return;try{await dbWrite(book,null,true);clearActiveBook(book.id);try{localStorage.removeItem('sp.phone.position:'+book.id);}catch{}await renderLibrary();}catch(error){message(error);}};
  row.append(play,open,remove);return row;
 }
@@ -51,10 +51,35 @@ function projectResumeBook(group){
  while(next&&done(next))next=P.sequenceInfo(next)?P.nextSequenceBook(ordered,next):ordered[ordered.indexOf(next)+1];
  return next||null;
 }
-function projectPlayControl(group){const target=projectResumeBook(group),complete=group.every(b=>(bookmark(b)?.position||0)>=b.duration-.25),button=node('button',complete?'✓':'▶','book-play project-play');button.type='button';button.disabled=!target;button.title=complete?(L.language==='de'?'Abgeschlossen':'Tamamlandı'):target?t('listen')+displayTitle(target):(L.language==='de'?'Nächster Abschnitt fehlt':'Sıradaki parça eksik');button.setAttribute('aria-label',button.title);button.onclick=event=>{event.preventDefault();event.stopPropagation();if(target)openBook(target.id,true).catch(message);};return button;}
+const libraryControls=[];
+function libraryPlayControl(group,label,project=false){
+ const button=node('button',undefined,project?'book-play project-play':'book-play');
+ const playing=()=>!audio.paused&&!audio.ended&&group.some(book=>book.id===state.book?.id);
+ const target=()=>project?projectResumeBook(group):group[0];
+ const refresh=()=>{
+  const active=playing(),next=active?null:target();
+  const complete=project&&!active&&!next&&group.every(book=>(bookmark(book)?.position||0)>=book.duration-.25);
+  button.textContent=active?'Ⅱ':complete?'✓':'▶';
+  button.disabled=!active&&!next;
+  button.title=active?t('pause')+' · '+label:next?t('listen')+label:
+   complete?(L.language==='de'?'Abgeschlossen':'Tamamlandı'):(L.language==='de'?'Nächster Abschnitt fehlt':'Sıradaki parça eksik');
+  button.setAttribute('aria-label',button.title);
+ };
+ button.type='button';
+ button.onclick=event=>{
+  event.preventDefault();event.stopPropagation();
+  if(playing()){audio.pause();return;}
+  const next=target();if(!next)return;
+  if(next.id===state.book?.id&&!audio.ended){togglePlay();return;}
+  openBook(next.id,true).catch(message);
+ };
+ libraryControls.push(refresh);refresh();
+ return button;
+}
+function projectPlayControl(group){return libraryPlayControl(group,displayTitle(group[0]),true);}
 async function renderLibrary(){
  updateMiniPlayer();
- const books=await dbRead('books'),groups=new Map(),expanded=readLocal('sp.phone.expanded',{});$('books').replaceChildren();
+ const books=await dbRead('books'),groups=new Map(),expanded=readLocal('sp.phone.expanded',{});$('books').replaceChildren();libraryControls.length=0;
  for(const book of books.sort((a,b)=>a.source_title.localeCompare(b.source_title,L.language)||a.source_offset-b.source_offset)){
   const key=book.source_id+'|'+book.language;if(!groups.has(key))groups.set(key,[]);groups.get(key).push(book);
  }
@@ -64,7 +89,7 @@ async function renderLibrary(){
  keys.sort((a,b)=>(rank.has(a)?rank.get(a):1e6+keys.indexOf(a))-(rank.has(b)?rank.get(b):1e6+keys.indexOf(b)));
  for(const [number,key] of keys.entries()){const group=groups.get(key);
   const range=book=>book.source_duration?`${P.clock(book.source_offset)}–${P.clock(book.source_offset+book.source_duration)}`:P.clock(book.duration);
-   if(group.length===1){const book=group[0],section=node('section',undefined,'book-group');const row=bookRow(book,displayTitle(book));row.querySelector('.book-play').replaceWith(projectPlayControl([book]));row.querySelector('strong').after(node('small',`${range(book)} · ${book.language.toUpperCase()}`,'book-meta'));row.prepend(orderHandle(section,key,number));row.append(renameControl(book));section.append(row);$('books').append(section);continue;}
+   if(group.length===1){const book=group[0],section=node('section',undefined,'book-group');const row=bookRow(book,displayTitle(book),true);row.querySelector('strong').after(node('small',`${range(book)} · ${book.language.toUpperCase()}`,'book-meta'));row.prepend(orderHandle(section,key,number));row.append(renameControl(book));section.append(row);$('books').append(section);continue;}
   const tree=node('details',undefined,'book-tree'),summary=node('summary'),left=group.reduce((sum,book)=>sum+P.remaining(book.duration,bookmark(book)?.position||0,settings.rate),0);
   const started=group.some(book=>(bookmark(book)?.position||0)>0);tree.open=key in expanded?!!expanded[key]:started;
   const text=node('span',undefined,'tree-text');text.append(node('strong',displayTitle(group[0])),node('small',`${group.length} ${t('slices')} · ${group[0].language.toUpperCase()} · ${P.clock(left)}${t('left')}`));
@@ -153,6 +178,7 @@ function clearActiveBook(id){
  updateMiniPlayer();syncWake();
 }
 function updateMiniPlayer(){
+ for(const refresh of libraryControls)refresh();
  $('miniPlayer').hidden=!state.book;
  if(!state.book)return;
  const title=displayTitle(state.book),action=t(audio.paused?'play':'pause');
